@@ -309,7 +309,9 @@ ${wire
   // Anchor each column on a distinct top-headline story so we get variety.
   let anchors = await fetchTopHeadlines(columns * 2);
   if (anchors.length < columns) anchors = [...anchors, ...wire];
-  anchors = anchors.slice(0, columns);
+  // Two spare stories in case the fact screen holds a column back.
+  anchors = anchors.slice(0, columns + 2);
+  const { screenArticle } = await import("@/lib/fact-screen.server");
 
   const analyses: (AnalysisResponse & { anchor: WireItem })[] = [];
   for (const anchor of anchors) {
@@ -326,7 +328,13 @@ Explain what this story actually means, who benefits, who is harmed, and what to
       const raw = await callGateway(ANALYSIS_SYSTEM, user);
       const parsed = safeJson<AnalysisResponse>(raw);
       if (!parsed?.title || !parsed?.body) continue;
-      analyses.push({ ...parsed, anchor });
+      const screened = await screenArticle(
+        { ...parsed, dek: parsed.dek ?? "" },
+        { date, wire: [anchor, ...wire], label: "analysis" },
+      );
+      if (screened.verdict === "reject") continue;
+      analyses.push({ ...screened.article, anchor });
+      if (analyses.length >= columns) break;
     } catch (e) {
       console.error("[generate-analysis] column failed", e);
     }
@@ -396,6 +404,7 @@ Explain what this story actually means, who benefits, who is harmed, and what to
 
   // In rotation mode, publish only the AI-authored piece (drop the listicle).
   if (skipBriefing) rows.shift();
+  if (!rows.length) throw new Error("Every analysis draft was held back by the fact screen");
   const { error } = await supabaseAdmin.from("articles").insert(rows);
   if (error) throw new Error(`DB insert failed: ${error.message}`);
 

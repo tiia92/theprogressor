@@ -145,7 +145,8 @@ Explain the background, why it matters, who is affected, and what to watch next.
 
 export async function generateExplainersFromWire(limit = 15) {
   const cap = Math.max(1, Math.min(limit, 15));
-  const wire = await fetchWire(cap);
+  // Two spare stories in case the fact screen holds an explainer back.
+  const wire = await fetchWire(Math.min(cap + 2, 15));
   if (!wire.length) throw new Error("No wire items available");
 
   const { storeArchiveItems } = await import("@/lib/news-archive.server");
@@ -168,9 +169,20 @@ export async function generateExplainersFromWire(limit = 15) {
   const errors: { url: string; error: string }[] = [];
 
   // Sequential to stay under gateway rate limits.
+  const { screenArticle } = await import("@/lib/fact-screen.server");
   for (const item of wire) {
+    if (inserted.length >= cap) break;
     try {
-      const g = await generateOne(item);
+      const draft = await generateOne(item);
+      const screened = await screenArticle(
+        { ...draft, dek: draft.dek ?? "" },
+        { date, wire: [item], label: "explainer" },
+      );
+      if (screened.verdict === "reject") {
+        errors.push({ url: item.url, error: "Held back by the fact screen" });
+        continue;
+      }
+      const g = screened.article;
       const category = CATEGORIES.includes(g.category) ? g.category : "politics";
       const hero = GRADIENTS.includes(g.hero_gradient) ? g.hero_gradient : "civic";
       const base = `explainer-${date}-${slugify(g.title)}`;

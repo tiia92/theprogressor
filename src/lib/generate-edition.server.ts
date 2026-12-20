@@ -197,7 +197,36 @@ Use only the sources listed above; include their real URLs in the sources array.
 
 
 
-  const edition = await callGateway(userPrompt);
+  const { screenArticle } = await import("@/lib/fact-screen.server");
+  const { rejectionNote } = await import("@/lib/fact-screen");
+  const screenAll = async (articles: GeneratedArticle[]) =>
+    Promise.all(
+      articles
+        .filter((a) => CANONICAL_TYPES.includes(a.type))
+        .map((a) => screenArticle({ ...a, dek: a.dek ?? "" }, { date, wire, label: a.type })),
+    );
+
+  // Screen every draft against outside reports before it is saved. Small slips
+  // are corrected in place; a rejected type is rewritten once, then dropped.
+  let screened = await screenAll((await callGateway(userPrompt)).articles);
+  const rejected = screened.filter((s) => s.verdict === "reject");
+  if (rejected.length) {
+    const kept = screened.filter((s) => s.verdict !== "reject");
+    const rejectedTypes = new Set(rejected.map((s) => s.article.type));
+    try {
+      const retry = await callGateway(`${userPrompt}\n\n${rejected.map(rejectionNote).join("\n\n")}`);
+      const second = await screenAll(retry.articles.filter((a) => rejectedTypes.has(a.type)));
+      screened = [...kept, ...second.filter((s) => s.verdict !== "reject")];
+    } catch (e) {
+      console.error("[generate-edition] rewrite after fact screen failed", e);
+      screened = kept;
+    }
+  }
+  const order = (t: ArticleType) => CANONICAL_TYPES.indexOf(t);
+  const edition: GeneratedEdition = {
+    articles: screened.map((s) => s.article).sort((a, b) => order(a.type) - order(b.type)),
+  };
+  if (!edition.articles.length) throw new Error("Every draft was held back by the fact screen");
 
   // Fetch existing slugs to avoid collisions
   const { data: existingRows } = await supabaseAdmin

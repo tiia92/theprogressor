@@ -276,19 +276,32 @@ ${wire
   }
 
   // ---- Column ----
-  const anchor = wire[0];
-  const columnUser = `Today is ${date}. Write today's opinion column, grounded in this real news item:
+  // Try up to three stories: the fact screen may hold a column back.
+  const { screenArticle } = await import("@/lib/fact-screen.server");
+  let picked: { anchor: WireItem; column: ColumnResponse } | null = null;
+  for (const candidate of wire.slice(0, 3)) {
+    const columnUser = `Today is ${date}. Write today's opinion column, grounded in this real news item:
 
-Headline: ${anchor.title}
-Outlet: ${anchor.source}
-URL: ${anchor.url}
-Published: ${anchor.publishedAt}
-Summary: ${anchor.description}
+Headline: ${candidate.title}
+Outlet: ${candidate.source}
+URL: ${candidate.url}
+Published: ${candidate.publishedAt}
+Summary: ${candidate.description}
 
-Make a clear progressive argument about what this story means and what should happen next. Cite ${anchor.source} by name where you reference the reporting.`;
-  const columnRaw = await callGateway(COLUMN_SYSTEM, columnUser);
-  const column = safeJson<ColumnResponse>(columnRaw);
-  if (!column?.title || !column?.body) throw new Error("AI returned incomplete column");
+Make a clear progressive argument about what this story means and what should happen next. Cite ${candidate.source} by name where you reference the reporting.`;
+    const columnRaw = await callGateway(COLUMN_SYSTEM, columnUser);
+    const draft = safeJson<ColumnResponse>(columnRaw);
+    if (!draft?.title || !draft?.body) continue;
+    const screened = await screenArticle(
+      { ...draft, dek: draft.dek ?? "" },
+      { date, wire: [candidate, ...wire], label: "opinion" },
+    );
+    if (screened.verdict === "reject") continue;
+    picked = { anchor: candidate, column: screened.article };
+    break;
+  }
+  if (!picked) throw new Error("AI returned no publishable column");
+  const { anchor, column } = picked;
 
   // ---- Insert ----
   const { data: existingRows } = await supabaseAdmin.from("articles").select("slug");

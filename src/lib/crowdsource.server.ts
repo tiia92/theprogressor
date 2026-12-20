@@ -201,6 +201,29 @@ export async function generateCrowdsourceEdition() {
     sources?: { title: string; url?: string }[];
   };
 
+  const { screenArticle } = await import("@/lib/fact-screen.server");
+  const screened = await screenArticle(
+    {
+      title: parsed.title || `Crowdsource: ${date}`,
+      dek: parsed.dek || "Five reader-submitted stories, vetted by the Crowdsource desk.",
+      body: parsed.body || "",
+    },
+    {
+      date,
+      label: "crowdsource",
+      wire: pitches.map((p) => ({
+        title: p.title,
+        description: p.summary,
+        source: p.source_outlet,
+        url: p.source_url,
+      })),
+    },
+  );
+  if (screened.verdict === "reject") return { inserted: 0, reason: "held back by the fact screen" };
+  parsed.title = screened.article.title;
+  parsed.dek = screened.article.dek;
+  parsed.body = screened.article.body;
+
   const title = parsed.title || `Crowdsource: ${date}`;
   const row = {
     slug: `crowdsource-${date}-${slugify(title)}`.slice(0, 100),
